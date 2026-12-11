@@ -1,6 +1,7 @@
 package session
 
 import (
+	"fmt"
 	"sync"
 	"time"
 
@@ -24,8 +25,7 @@ func (r *Runner) Running() bool {
 }
 
 // Start runs the session in a new goroutine.
-// onTick(remainingSec, targetDescription) is called each countdown second.
-// Each ClickTarget uses its own IntervalSec; targets are clicked round-robin.
+// onTick updates the HUD; desc is a short status line.
 func (r *Runner) Start(t model.Template, onTick func(remaining int, desc string), onDone func()) bool {
 	r.mu.Lock()
 	if r.running {
@@ -49,27 +49,81 @@ func (r *Runner) Start(t model.Template, onTick func(remaining int, desc string)
 		}()
 
 		mouse.WaitUntilEscapeReleased()
-		targets := t.Targets
-		if len(targets) == 0 {
+		t.Normalize()
+		if len(t.Targets) == 0 {
 			return
 		}
 
-		idx := 0
-		for {
-			target := targets[idx%len(targets)]
+		if t.Mode == model.ModeRecorded {
+			r.runRecorded(t, stopCh, onTick)
+			return
+		}
+		r.runManual(t, stopCh, onTick)
+	}()
+	return true
+}
+
+func (r *Runner) runManual(t model.Template, stopCh <-chan struct{}, onTick func(int, string)) {
+	idx := 0
+	for {
+		target := t.Targets[idx%len(t.Targets)]
+		desc := target.Description
+		if desc == "" {
+			desc = "点击"
+		}
+		interval := target.IntervalSec
+		if interval < 1 {
+			interval = 1
+		}
+		for left := interval; left >= 1; left-- {
+			if onTick != nil {
+				onTick(left, desc)
+			}
+			if waitOrStop(stopCh, time.Second) {
+				return
+			}
+			if mouse.EscapePressed() {
+				mouse.WaitUntilEscapeReleased()
+				return
+			}
+		}
+		mouse.ClickInRegion(target.Region)
+		idx++
+		if mouse.EscapePressed() {
+			mouse.WaitUntilEscapeReleased()
+			return
+		}
+	}
+}
+
+func (r *Runner) runRecorded(t model.Template, stopCh <-chan struct{}, onTick func(int, string)) {
+	for {
+		for i, target := range t.Targets {
 			desc := target.Description
 			if desc == "" {
-				desc = "点击"
+				desc = fmt.Sprintf("录制%d/%d", i+1, len(t.Targets))
+			} else {
+				desc = fmt.Sprintf("%s (%d/%d)", desc, i+1, len(t.Targets))
 			}
-			interval := target.IntervalSec
-			if interval < 1 {
-				interval = 1
+			delay := time.Duration(target.DelayMs) * time.Millisecond
+			if delay < 0 {
+				delay = 0
 			}
-			for left := interval; left >= 1; left-- {
-				if onTick != nil {
-					onTick(left, desc)
+			deadline := time.Now().Add(delay)
+			for {
+				left := time.Until(deadline)
+				if left <= 0 {
+					break
 				}
-				if waitOrStop(stopCh, time.Second) {
+				secLeft := int(left.Seconds()) + 1
+				if onTick != nil {
+					onTick(secLeft, desc)
+				}
+				slice := left
+				if slice > time.Second {
+					slice = time.Second
+				}
+				if waitOrStop(stopCh, slice) {
 					return
 				}
 				if mouse.EscapePressed() {
@@ -77,15 +131,13 @@ func (r *Runner) Start(t model.Template, onTick func(remaining int, desc string)
 					return
 				}
 			}
-			mouse.ClickInRegion(target.Region)
-			idx++
+			mouse.ClickAt(target.PointX, target.PointY)
 			if mouse.EscapePressed() {
 				mouse.WaitUntilEscapeReleased()
 				return
 			}
 		}
-	}()
-	return true
+	}
 }
 
 func (r *Runner) Stop() {

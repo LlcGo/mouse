@@ -5,10 +5,12 @@ package main
 import (
 	"fmt"
 	"strconv"
+	"sync"
 	"time"
 
 	"mouse/internal/hud"
 	"mouse/internal/model"
+	"mouse/internal/mouse"
 	"mouse/internal/picker"
 	"mouse/internal/session"
 	"mouse/internal/store"
@@ -76,7 +78,7 @@ func main() {
 				},
 			},
 			Label{AssignTo: &a.status, Text: "状态: 未选中模板"},
-			Label{Text: "运行中按 Esc 停止 · 数据: " + st.Path()},
+			Label{Text: "运行中按 Esc 停止 · 新建可选「自动识别」录制 · 数据: " + st.Path()},
 		},
 	}.Create()); err != nil {
 		panic(err)
@@ -90,6 +92,10 @@ func (a *app) listStrings() []string {
 	out := make([]string, len(a.items))
 	for i, t := range a.items {
 		t.Normalize()
+		if t.Mode == model.ModeRecorded {
+			out[i] = fmt.Sprintf("%s  |  自动识别  |  %d 次点击", t.Name, len(t.Targets))
+			continue
+		}
 		parts := make([]string, 0, len(t.Targets))
 		for _, c := range t.Targets {
 			d := c.Description
@@ -98,7 +104,7 @@ func (a *app) listStrings() []string {
 			}
 			parts = append(parts, fmt.Sprintf("%s(%ds)", d, c.IntervalSec))
 		}
-		out[i] = fmt.Sprintf("%s  |  %d点: %v", t.Name, len(t.Targets), parts)
+		out[i] = fmt.Sprintf("%s  |  手动  |  %d点: %v", t.Name, len(t.Targets), parts)
 	}
 	return out
 }
@@ -163,19 +169,45 @@ func (a *app) onCreate() {
 		walk.MsgBox(a.mainWin, "提示", "请先停止当前任务", walk.MsgBoxIconInformation)
 		return
 	}
-	name, count, ok := a.editMeta("新建模板", "新模板", 1)
+	mode, ok := a.chooseCreateMode()
 	if !ok {
 		return
 	}
-	targets, ok := a.collectTargets(count)
-	if !ok {
-		return
+
+	var t model.Template
+	switch mode {
+	case model.ModeRecorded:
+		name, ok := a.askName("新建（自动识别）", "录制模板")
+		if !ok {
+			return
+		}
+		targets, ok := a.recordTargets()
+		if !ok {
+			return
+		}
+		t = model.Template{
+			ID:      fmt.Sprintf("%d", time.Now().UnixNano()),
+			Name:    name,
+			Mode:    model.ModeRecorded,
+			Targets: targets,
+		}
+	default:
+		name, count, ok := a.editMeta("新建（手动框选）", "新模板", 1)
+		if !ok {
+			return
+		}
+		targets, ok := a.collectTargets(count)
+		if !ok {
+			return
+		}
+		t = model.Template{
+			ID:      fmt.Sprintf("%d", time.Now().UnixNano()),
+			Name:    name,
+			Mode:    model.ModeManual,
+			Targets: targets,
+		}
 	}
-	t := model.Template{
-		ID:      fmt.Sprintf("%d", time.Now().UnixNano()),
-		Name:    name,
-		Targets: targets,
-	}
+
 	a.items = append(a.items, t)
 	if !a.persist() {
 		a.items = a.items[:len(a.items)-1]
@@ -194,7 +226,37 @@ func (a *app) onEdit() {
 		walk.MsgBox(a.mainWin, "提示", "请先选中一个模板", walk.MsgBoxIconInformation)
 		return
 	}
-	name, count, ok := a.editMeta("编辑模板", t.Name, len(t.Targets))
+
+	if t.Mode == model.ModeRecorded {
+		name, ok := a.askName("编辑（自动识别）", t.Name)
+		if !ok {
+			return
+		}
+		reRec := walk.MsgBox(a.mainWin, "重新录制",
+			"是否重新自动识别录制？\n选「是」清空旧操作并重录；选「否」只改名称。",
+			walk.MsgBoxYesNo|walk.MsgBoxIconQuestion)
+		targets := t.Targets
+		if reRec == walk.DlgCmdYes {
+			newTargets, ok := a.recordTargets()
+			if !ok {
+				return
+			}
+			targets = newTargets
+		}
+		t.Name = name
+		t.Mode = model.ModeRecorded
+		t.Targets = targets
+		t.Region = model.Region{}
+		t.IntervalSec = 0
+		a.items[idx] = t
+		if !a.persist() {
+			return
+		}
+		a.reloadList(t.ID)
+		return
+	}
+
+	name, count, ok := a.editMeta("编辑（手动框选）", t.Name, len(t.Targets))
 	if !ok {
 		return
 	}
@@ -210,6 +272,7 @@ func (a *app) onEdit() {
 		targets = newTargets
 	}
 	t.Name = name
+	t.Mode = model.ModeManual
 	t.Targets = targets
 	t.Region = model.Region{}
 	t.IntervalSec = 0
@@ -398,6 +461,239 @@ func (a *app) askDescription(title, def string) (string, bool) {
 	if err != nil || !ok {
 		return "", false
 	}
+	return out, true
+}
+
+func (a *app) chooseCreateMode() (string, bool) {
+	var dlg *walk.Dialog
+	mode := ""
+	_, err := Dialog{
+		AssignTo: &dlg,
+		Title:    "新建模板 — 选择方式",
+		MinSize:  Size{Width: 360, Height: 160},
+		Layout:   VBox{},
+		Children: []Widget{
+			Label{Text: "请选择创建方式："},
+			PushButton{Text: "手动框选（框选区域 → 秒数 → 描述）", OnClicked: func() {
+				mode = model.ModeManual
+				dlg.Accept()
+			}},
+			PushButton{Text: "自动识别（记录鼠标点击与时间，空格保存）", OnClicked: func() {
+				mode = model.ModeRecorded
+				dlg.Accept()
+			}},
+			PushButton{Text: "取消", OnClicked: func() { dlg.Cancel() }},
+		},
+	}.Run(a.mainWin)
+	if err != nil || mode == "" {
+		return "", false
+	}
+	return mode, true
+}
+
+func (a *app) askName(title, def string) (string, bool) {
+	var dlg *walk.Dialog
+	var edit *walk.LineEdit
+	var accept *walk.PushButton
+	ok := false
+	out := def
+	_, err := Dialog{
+		AssignTo:      &dlg,
+		Title:         title,
+		MinSize:       Size{Width: 320, Height: 140},
+		Layout:        VBox{},
+		DefaultButton: &accept,
+		Children: []Widget{
+			Label{Text: "名称"},
+			LineEdit{AssignTo: &edit, Text: def},
+			Composite{
+				Layout: HBox{},
+				Children: []Widget{
+					HSpacer{},
+					PushButton{AssignTo: &accept, Text: "下一步", OnClicked: func() {
+						n := edit.Text()
+						if n == "" {
+							walk.MsgBox(dlg, "提示", "名称不能为空", walk.MsgBoxIconInformation)
+							return
+						}
+						out = n
+						ok = true
+						dlg.Accept()
+					}},
+					PushButton{Text: "取消", OnClicked: func() { dlg.Cancel() }},
+				},
+			},
+		},
+	}.Run(a.mainWin)
+	if err != nil || !ok {
+		return "", false
+	}
+	return out, true
+}
+
+// recordTargets opens Auto Record: capture left-clicks with timing until Space/Save.
+func (a *app) recordTargets() ([]model.ClickTarget, bool) {
+	walk.MsgBox(a.mainWin, "自动识别",
+		"即将开始录制。\n\n• 用鼠标左键正常点击你要记录的操作\n• 按空格或点「保存」结束并写入模板\n• Esc 或「取消」放弃本次录制",
+		walk.MsgBoxIconInformation)
+
+	var dlg *walk.Dialog
+	var statusLbl *walk.Label
+	var acceptBtn *walk.PushButton
+
+	var (
+		mu        sync.Mutex
+		clicks    []model.ClickTarget
+		lastTime  time.Time
+		haveClick bool
+		prevDown  bool
+		prevSpace bool
+		finished  bool
+		accepted  bool
+		stopOnce  sync.Once
+	)
+	stopCh := make(chan struct{})
+	stop := func() { stopOnce.Do(func() { close(stopCh) }) }
+	recordStart := time.Now()
+
+	finishAccept := func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if finished {
+			return
+		}
+		if len(clicks) == 0 {
+			return
+		}
+		finished = true
+		accepted = true
+		stop()
+		dlg.Accept()
+	}
+	finishCancel := func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if finished {
+			return
+		}
+		finished = true
+		accepted = false
+		stop()
+		dlg.Cancel()
+	}
+
+	go func() {
+		// Wait until dialog handle exists.
+		for i := 0; i < 50; i++ {
+			if dlg != nil {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		mouse.WaitUntilLeftReleased()
+		mouse.WaitUntilSpaceReleased()
+		mouse.WaitUntilEscapeReleased()
+		ticker := time.NewTicker(15 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopCh:
+				return
+			case <-ticker.C:
+				if dlg == nil {
+					continue
+				}
+				esc := mouse.EscapePressed()
+				space := mouse.SpacePressed()
+				down := mouse.LeftButtonDown()
+				x, y := mouse.GetCursorPos()
+				dlg.Synchronize(func() {
+					mu.Lock()
+					defer mu.Unlock()
+					if finished {
+						return
+					}
+					if esc {
+						finished = true
+						accepted = false
+						stop()
+						dlg.Cancel()
+						return
+					}
+					if space && !prevSpace && len(clicks) > 0 {
+						finished = true
+						accepted = true
+						stop()
+						dlg.Accept()
+						return
+					}
+					prevSpace = space
+					if down && !prevDown {
+						now := time.Now()
+						delay := 0
+						if !haveClick {
+							delay = int(now.Sub(recordStart) / time.Millisecond)
+							haveClick = true
+						} else {
+							delay = int(now.Sub(lastTime) / time.Millisecond)
+						}
+						if delay < 0 {
+							delay = 0
+						}
+						lastTime = now
+						n := len(clicks) + 1
+						clicks = append(clicks, model.ClickTarget{
+							Description: fmt.Sprintf("录制点%d", n),
+							PointX:      x,
+							PointY:      y,
+							DelayMs:     delay,
+						})
+						if statusLbl != nil {
+							_ = statusLbl.SetText(fmt.Sprintf(
+								"录制中… 已记录 %d 次\n最近: (%d, %d) 间隔 %d ms\n空格保存 · Esc 取消",
+								len(clicks), x, y, delay))
+						}
+						if acceptBtn != nil {
+							acceptBtn.SetEnabled(true)
+						}
+					}
+					prevDown = down
+				})
+			}
+		}
+	}()
+
+	_, err := Dialog{
+		AssignTo: &dlg,
+		Title:    "自动识别录制中",
+		MinSize:  Size{Width: 360, Height: 180},
+		Layout:   VBox{},
+		Children: []Widget{
+			Label{
+				AssignTo: &statusLbl,
+				Text:     "录制中… 已记录 0 次\n请用左键点击要记录的位置\n空格保存 · Esc 取消",
+			},
+			Composite{
+				Layout: HBox{},
+				Children: []Widget{
+					HSpacer{},
+					PushButton{AssignTo: &acceptBtn, Text: "保存 (空格)", Enabled: false, OnClicked: finishAccept},
+					PushButton{Text: "取消 (Esc)", OnClicked: finishCancel},
+				},
+			},
+		},
+	}.Run(a.mainWin)
+	stop()
+	if err != nil {
+		return nil, false
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !accepted || len(clicks) == 0 {
+		return nil, false
+	}
+	out := make([]model.ClickTarget, len(clicks))
+	copy(out, clicks)
 	return out, true
 }
 
