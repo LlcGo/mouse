@@ -1,5 +1,7 @@
 package main
 
+//go:generate go run github.com/akavel/rsrc@v0.10.2 -manifest app.manifest -o rsrc.syso
+
 import (
 	"fmt"
 	"strconv"
@@ -73,13 +75,14 @@ func main() {
 					PushButton{Text: "停止", OnClicked: a.onStop},
 				},
 			},
-			Label{AssignTo: &a.status, Text: a.statusText()},
+			Label{AssignTo: &a.status, Text: "状态: 未选中模板"},
 			Label{Text: "运行中按 Esc 停止 · 数据: " + st.Path()},
 		},
 	}.Create()); err != nil {
 		panic(err)
 	}
 
+	a.refreshStatus()
 	a.mainWin.Run()
 }
 
@@ -110,6 +113,9 @@ func (a *app) reloadList(keepID string) {
 }
 
 func (a *app) selected() (model.Template, int, bool) {
+	if a.list == nil {
+		return model.Template{}, -1, false
+	}
 	i := a.list.CurrentIndex()
 	if i < 0 || i >= len(a.items) {
 		return model.Template{}, -1, false
