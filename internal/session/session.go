@@ -23,10 +23,10 @@ func (r *Runner) Running() bool {
 	return r.running
 }
 
-// Start runs the session in a new goroutine. onTick(remainingSec) is called each second
-// (remainingSec >= 1 during countdown; 0 can be used by HUD to show "点击").
-// onDone is called when the session ends for any reason.
-func (r *Runner) Start(t model.Template, onTick func(remaining int), onDone func()) bool {
+// Start runs the session in a new goroutine.
+// onTick(remainingSec, targetDescription) is called each countdown second.
+// Each ClickTarget uses its own IntervalSec; targets are clicked round-robin.
+func (r *Runner) Start(t model.Template, onTick func(remaining int, desc string), onDone func()) bool {
 	r.mu.Lock()
 	if r.running {
 		r.mu.Unlock()
@@ -49,15 +49,25 @@ func (r *Runner) Start(t model.Template, onTick func(remaining int), onDone func
 		}()
 
 		mouse.WaitUntilEscapeReleased()
-		interval := t.IntervalSec
-		if interval < 1 {
-			interval = 1
+		targets := t.Targets
+		if len(targets) == 0 {
+			return
 		}
 
+		idx := 0
 		for {
+			target := targets[idx%len(targets)]
+			desc := target.Description
+			if desc == "" {
+				desc = "点击"
+			}
+			interval := target.IntervalSec
+			if interval < 1 {
+				interval = 1
+			}
 			for left := interval; left >= 1; left-- {
 				if onTick != nil {
-					onTick(left)
+					onTick(left, desc)
 				}
 				if waitOrStop(stopCh, time.Second) {
 					return
@@ -67,7 +77,8 @@ func (r *Runner) Start(t model.Template, onTick func(remaining int), onDone func
 					return
 				}
 			}
-			mouse.ClickInRegion(t.Region)
+			mouse.ClickInRegion(target.Region)
+			idx++
 			if mouse.EscapePressed() {
 				mouse.WaitUntilEscapeReleased()
 				return

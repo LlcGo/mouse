@@ -29,8 +29,8 @@ func (b *Bar) Ensure() error {
 		return err
 	}
 	mw.SetTitle("剩余秒数")
-	mw.SetSize(walk.Size{Width: 150, Height: 52})
-	mw.SetMinMaxSize(walk.Size{Width: 120, Height: 44}, walk.Size{Width: 200, Height: 60})
+	mw.SetSize(walk.Size{Width: 220, Height: 56})
+	mw.SetMinMaxSize(walk.Size{Width: 160, Height: 48}, walk.Size{Width: 320, Height: 72})
 
 	layout := walk.NewVBoxLayout()
 	if err := layout.SetMargins(walk.Margins{HNear: 10, VNear: 6, HFar: 10, VFar: 6}); err != nil {
@@ -47,7 +47,7 @@ func (b *Bar) Ensure() error {
 		mw.Dispose()
 		return err
 	}
-	if font, err := walk.NewFont("Segoe UI", 18, walk.FontBold); err == nil {
+	if font, err := walk.NewFont("Segoe UI", 14, walk.FontBold); err == nil {
 		lbl.SetFont(font)
 	}
 	lbl.SetTextAlignment(walk.AlignCenter)
@@ -60,11 +60,11 @@ func (b *Bar) Ensure() error {
 	win.SetWindowLong(hwnd, win.GWL_EXSTYLE, style)
 
 	screenW := int(win.GetSystemMetrics(win.SM_CXSCREEN))
-	x := screenW - 170
+	x := screenW - 240
 	if x < 0 {
 		x = 0
 	}
-	win.SetWindowPos(hwnd, win.HWND_TOPMOST, int32(x), 10, 150, 52, win.SWP_SHOWWINDOW)
+	win.SetWindowPos(hwnd, win.HWND_TOPMOST, int32(x), 10, 220, 56, win.SWP_SHOWWINDOW)
 
 	b.win = mw
 	b.label = lbl
@@ -82,8 +82,11 @@ func (b *Bar) Show() {
 	})
 }
 
-func (b *Bar) SetRemaining(sec int) {
+func (b *Bar) SetRemaining(sec int, desc string) {
 	text := fmt.Sprintf("%d 秒", sec)
+	if desc != "" {
+		text = fmt.Sprintf("%d 秒 · %s", sec, desc)
+	}
 	b.sync(func() {
 		if b.label != nil {
 			_ = b.label.SetText(text)

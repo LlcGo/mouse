@@ -37,12 +37,20 @@ func (f *File) Load() ([]model.Template, error) {
 	if err := json.Unmarshal(data, &items); err != nil {
 		return nil, err
 	}
+	for i := range items {
+		items[i].Normalize()
+	}
 	return items, nil
 }
 
 func (f *File) Save(items []model.Template) error {
 	if items == nil {
 		items = []model.Template{}
+	}
+	for i := range items {
+		items[i].Normalize()
+		items[i].Region = model.Region{} // persist only Targets going forward
+		items[i].IntervalSec = 0
 	}
 	data, err := json.MarshalIndent(items, "", "  ")
 	if err != nil {

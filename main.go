@@ -53,7 +53,7 @@ func main() {
 		AssignTo: &a.mainWin,
 		Title:    "鼠标区域点击器",
 		MinSize:  Size{Width: 420, Height: 320},
-		Size:     Size{Width: 460, Height: 360},
+		Size:     Size{Width: 480, Height: 360},
 		Layout:   VBox{},
 		Children: []Widget{
 			Label{Text: "模板列表（先选中，再点「执行」）"},
@@ -89,8 +89,16 @@ func main() {
 func (a *app) listStrings() []string {
 	out := make([]string, len(a.items))
 	for i, t := range a.items {
-		out[i] = fmt.Sprintf("%s  |  %ds  |  (%d,%d %dx%d)",
-			t.Name, t.IntervalSec, t.Region.X, t.Region.Y, t.Region.W, t.Region.H)
+		t.Normalize()
+		parts := make([]string, 0, len(t.Targets))
+		for _, c := range t.Targets {
+			d := c.Description
+			if d == "" {
+				d = "未命名"
+			}
+			parts = append(parts, fmt.Sprintf("%s(%ds)", d, c.IntervalSec))
+		}
+		out[i] = fmt.Sprintf("%s  |  %d点: %v", t.Name, len(t.Targets), parts)
 	}
 	return out
 }
@@ -102,6 +110,7 @@ func (a *app) reloadList(keepID string) {
 		for i, t := range a.items {
 			if t.ID == keepID {
 				_ = a.list.SetCurrentIndex(i)
+				a.refreshStatus()
 				return
 			}
 		}
@@ -120,7 +129,9 @@ func (a *app) selected() (model.Template, int, bool) {
 	if i < 0 || i >= len(a.items) {
 		return model.Template{}, -1, false
 	}
-	return a.items[i], i, true
+	t := a.items[i]
+	t.Normalize()
+	return t, i, true
 }
 
 func (a *app) statusText() string {
@@ -128,7 +139,7 @@ func (a *app) statusText() string {
 		return "状态: 运行中（Esc 停止）"
 	}
 	if t, _, ok := a.selected(); ok {
-		return fmt.Sprintf("状态: 已选中「%s」", t.Name)
+		return fmt.Sprintf("状态: 已选中「%s」（%d 个点击点）", t.Name, len(t.Targets))
 	}
 	return "状态: 未选中模板"
 }
@@ -152,26 +163,18 @@ func (a *app) onCreate() {
 		walk.MsgBox(a.mainWin, "提示", "请先停止当前任务", walk.MsgBoxIconInformation)
 		return
 	}
-	name, interval, ok := a.editMeta("新建模板", "新模板", 2)
+	name, count, ok := a.editMeta("新建模板", "新模板", 1)
 	if !ok {
 		return
 	}
-	a.mainWin.SetVisible(false)
-	region, picked, err := picker.Pick()
-	a.mainWin.SetVisible(true)
-	a.mainWin.SetFocus()
-	if err != nil {
-		walk.MsgBox(a.mainWin, "错误", "框选失败: "+err.Error(), walk.MsgBoxIconError)
-		return
-	}
-	if !picked {
+	targets, ok := a.collectTargets(count)
+	if !ok {
 		return
 	}
 	t := model.Template{
-		ID:          fmt.Sprintf("%d", time.Now().UnixNano()),
-		Name:        name,
-		Region:      region,
-		IntervalSec: interval,
+		ID:      fmt.Sprintf("%d", time.Now().UnixNano()),
+		Name:    name,
+		Targets: targets,
 	}
 	a.items = append(a.items, t)
 	if !a.persist() {
@@ -191,30 +194,25 @@ func (a *app) onEdit() {
 		walk.MsgBox(a.mainWin, "提示", "请先选中一个模板", walk.MsgBoxIconInformation)
 		return
 	}
-	name, interval, ok := a.editMeta("编辑模板", t.Name, t.IntervalSec)
+	name, count, ok := a.editMeta("编辑模板", t.Name, len(t.Targets))
 	if !ok {
 		return
 	}
-	rePick := walk.MsgBox(a.mainWin, "区域", "是否重新框选点击区域？\n选「是」重新框选，选「否」保留原区域。",
+	rePick := walk.MsgBox(a.mainWin, "点击点",
+		"是否重新设置全部点击点（框选 → 秒数 → 描述）？\n选「是」按新的点击次数重录；选「否」只改名称，保留原点击点。",
 		walk.MsgBoxYesNo|walk.MsgBoxIconQuestion)
-	region := t.Region
+	targets := t.Targets
 	if rePick == walk.DlgCmdYes {
-		a.mainWin.SetVisible(false)
-		r, picked, err := picker.Pick()
-		a.mainWin.SetVisible(true)
-		a.mainWin.SetFocus()
-		if err != nil {
-			walk.MsgBox(a.mainWin, "错误", "框选失败: "+err.Error(), walk.MsgBoxIconError)
+		newTargets, ok := a.collectTargets(count)
+		if !ok {
 			return
 		}
-		if !picked {
-			return
-		}
-		region = r
+		targets = newTargets
 	}
 	t.Name = name
-	t.IntervalSec = interval
-	t.Region = region
+	t.Targets = targets
+	t.Region = model.Region{}
+	t.IntervalSec = 0
 	a.items[idx] = t
 	if !a.persist() {
 		return
@@ -265,8 +263,8 @@ func (a *app) onRun() {
 	a.btnRun.SetEnabled(false)
 	a.refreshStatus()
 
-	started := a.runner.Start(t, func(remaining int) {
-		a.hud.SetRemaining(remaining)
+	started := a.runner.Start(t, func(remaining int, desc string) {
+		a.hud.SetRemaining(remaining, desc)
 	}, func() {
 		a.mainWin.Synchronize(func() {
 			a.hud.Hide()
@@ -284,27 +282,149 @@ func (a *app) onStop() {
 	a.runner.Stop()
 }
 
-func (a *app) editMeta(title, name string, interval int) (string, int, bool) {
-	var dlg *walk.Dialog
-	var nameEdit *walk.LineEdit
-	var intervalEdit *walk.LineEdit
-	var accept *walk.PushButton
+// collectTargets: for each point → Region Picker → interval seconds → description.
+func (a *app) collectTargets(count int) ([]model.ClickTarget, bool) {
+	targets := make([]model.ClickTarget, 0, count)
+	for i := 1; i <= count; i++ {
+		walk.MsgBox(a.mainWin, "框选",
+			fmt.Sprintf("即将框选第 %d / %d 个点击区域。\n全屏拖拽画出矩形，Esc 取消。", i, count),
+			walk.MsgBoxIconInformation)
 
+		a.mainWin.SetVisible(false)
+		region, picked, err := picker.Pick()
+		a.mainWin.SetVisible(true)
+		a.mainWin.SetFocus()
+		if err != nil {
+			walk.MsgBox(a.mainWin, "错误", "框选失败: "+err.Error(), walk.MsgBoxIconError)
+			return nil, false
+		}
+		if !picked {
+			return nil, false
+		}
+
+		sec, ok := a.askSeconds(fmt.Sprintf("第 %d / %d 个点击点：间隔秒数", i, count), 2)
+		if !ok {
+			return nil, false
+		}
+		desc, ok := a.askDescription(fmt.Sprintf("第 %d / %d 个点击点的描述", i, count), fmt.Sprintf("点击点%d", i))
+		if !ok {
+			return nil, false
+		}
+		targets = append(targets, model.ClickTarget{
+			Description: desc,
+			Region:      region,
+			IntervalSec: sec,
+		})
+	}
+	return targets, true
+}
+
+func (a *app) askSeconds(title string, def int) (int, bool) {
+	var dlg *walk.Dialog
+	var edit *walk.LineEdit
+	var accept *walk.PushButton
 	ok := false
-	outName := name
-	outInterval := interval
+	out := def
 
 	_, err := Dialog{
 		AssignTo:      &dlg,
 		Title:         title,
-		MinSize:       Size{Width: 320, Height: 160},
+		MinSize:       Size{Width: 320, Height: 140},
+		Layout:        VBox{},
+		DefaultButton: &accept,
+		Children: []Widget{
+			Label{Text: "间隔秒数（整秒，至少 1）"},
+			LineEdit{AssignTo: &edit, Text: strconv.Itoa(def)},
+			Composite{
+				Layout: HBox{},
+				Children: []Widget{
+					HSpacer{},
+					PushButton{AssignTo: &accept, Text: "确定", OnClicked: func() {
+						sec, err := strconv.Atoi(edit.Text())
+						if err != nil || sec < 1 {
+							walk.MsgBox(dlg, "提示", "必须是 ≥1 的整数秒", walk.MsgBoxIconInformation)
+							return
+						}
+						out = sec
+						ok = true
+						dlg.Accept()
+					}},
+					PushButton{Text: "取消", OnClicked: func() { dlg.Cancel() }},
+				},
+			},
+		},
+	}.Run(a.mainWin)
+	if err != nil || !ok {
+		return 0, false
+	}
+	return out, true
+}
+
+func (a *app) askDescription(title, def string) (string, bool) {
+	var dlg *walk.Dialog
+	var edit *walk.LineEdit
+	var accept *walk.PushButton
+	ok := false
+	out := def
+
+	_, err := Dialog{
+		AssignTo:      &dlg,
+		Title:         title,
+		MinSize:       Size{Width: 320, Height: 140},
+		Layout:        VBox{},
+		DefaultButton: &accept,
+		Children: []Widget{
+			Label{Text: "描述（方便区分这个点击点）"},
+			LineEdit{AssignTo: &edit, Text: def},
+			Composite{
+				Layout: HBox{},
+				Children: []Widget{
+					HSpacer{},
+					PushButton{AssignTo: &accept, Text: "确定", OnClicked: func() {
+						d := edit.Text()
+						if d == "" {
+							walk.MsgBox(dlg, "提示", "描述不能为空", walk.MsgBoxIconInformation)
+							return
+						}
+						out = d
+						ok = true
+						dlg.Accept()
+					}},
+					PushButton{Text: "取消", OnClicked: func() { dlg.Cancel() }},
+				},
+			},
+		},
+	}.Run(a.mainWin)
+	if err != nil || !ok {
+		return "", false
+	}
+	return out, true
+}
+
+func (a *app) editMeta(title, name string, clickCount int) (string, int, bool) {
+	if clickCount < 1 {
+		clickCount = 1
+	}
+	var dlg *walk.Dialog
+	var nameEdit *walk.LineEdit
+	var countEdit *walk.LineEdit
+	var accept *walk.PushButton
+
+	ok := false
+	outName := name
+	outCount := clickCount
+
+	_, err := Dialog{
+		AssignTo:      &dlg,
+		Title:         title,
+		MinSize:       Size{Width: 340, Height: 180},
 		Layout:        VBox{},
 		DefaultButton: &accept,
 		Children: []Widget{
 			Label{Text: "名称"},
 			LineEdit{AssignTo: &nameEdit, Text: name},
-			Label{Text: "间隔（整秒，至少 1）"},
-			LineEdit{AssignTo: &intervalEdit, Text: strconv.Itoa(interval)},
+			Label{Text: "点击次数（几个框选区域，至少 1）"},
+			LineEdit{AssignTo: &countEdit, Text: strconv.Itoa(clickCount)},
 			Composite{
 				Layout: HBox{},
 				Children: []Widget{
@@ -315,13 +435,17 @@ func (a *app) editMeta(title, name string, interval int) (string, int, bool) {
 							walk.MsgBox(dlg, "提示", "名称不能为空", walk.MsgBoxIconInformation)
 							return
 						}
-						sec, err := strconv.Atoi(intervalEdit.Text())
-						if err != nil || sec < 1 {
-							walk.MsgBox(dlg, "提示", "间隔必须是 ≥1 的整数秒", walk.MsgBoxIconInformation)
+						cnt, err := strconv.Atoi(countEdit.Text())
+						if err != nil || cnt < 1 {
+							walk.MsgBox(dlg, "提示", "点击次数必须是 ≥1 的整数", walk.MsgBoxIconInformation)
+							return
+						}
+						if cnt > 20 {
+							walk.MsgBox(dlg, "提示", "点击次数最多 20", walk.MsgBoxIconInformation)
 							return
 						}
 						outName = n
-						outInterval = sec
+						outCount = cnt
 						ok = true
 						dlg.Accept()
 					}},
@@ -333,5 +457,5 @@ func (a *app) editMeta(title, name string, interval int) (string, int, bool) {
 	if err != nil || !ok {
 		return "", 0, false
 	}
-	return outName, outInterval, true
+	return outName, outCount, true
 }
