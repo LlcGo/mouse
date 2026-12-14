@@ -25,8 +25,8 @@ func (r *Runner) Running() bool {
 }
 
 // Start runs the session in a new goroutine.
-// onTick updates the HUD; desc is a short status line.
-func (r *Runner) Start(t model.Template, onTick func(remaining int, desc string), onDone func()) bool {
+// execMode is 挂机(ExecIdle) or 测试(ExecTest).
+func (r *Runner) Start(t model.Template, execMode mouse.ExecMode, onTick func(remaining int, desc string), onDone func()) bool {
 	r.mu.Lock()
 	if r.running {
 		r.mu.Unlock()
@@ -55,15 +55,15 @@ func (r *Runner) Start(t model.Template, onTick func(remaining int, desc string)
 		}
 
 		if t.Mode == model.ModeRecorded {
-			r.runRecorded(t, stopCh, onTick)
+			r.runRecorded(t, execMode, stopCh, onTick)
 			return
 		}
-		r.runManual(t, stopCh, onTick)
+		r.runManual(t, execMode, stopCh, onTick)
 	}()
 	return true
 }
 
-func (r *Runner) runManual(t model.Template, stopCh <-chan struct{}, onTick func(int, string)) {
+func (r *Runner) runManual(t model.Template, execMode mouse.ExecMode, stopCh <-chan struct{}, onTick func(int, string)) {
 	idx := 0
 	for {
 		target := t.Targets[idx%len(t.Targets)]
@@ -87,7 +87,7 @@ func (r *Runner) runManual(t model.Template, stopCh <-chan struct{}, onTick func
 				return
 			}
 		}
-		mouse.ClickInRegion(target.Region)
+		mouse.ClickInRegion(target.Region, execMode)
 		idx++
 		if mouse.EscapePressed() {
 			mouse.WaitUntilEscapeReleased()
@@ -96,7 +96,7 @@ func (r *Runner) runManual(t model.Template, stopCh <-chan struct{}, onTick func
 	}
 }
 
-func (r *Runner) runRecorded(t model.Template, stopCh <-chan struct{}, onTick func(int, string)) {
+func (r *Runner) runRecorded(t model.Template, execMode mouse.ExecMode, stopCh <-chan struct{}, onTick func(int, string)) {
 	for {
 		for i, target := range t.Targets {
 			desc := target.Description
@@ -131,7 +131,7 @@ func (r *Runner) runRecorded(t model.Template, stopCh <-chan struct{}, onTick fu
 					return
 				}
 			}
-			mouse.ClickAt(target.PointX, target.PointY)
+			mouse.ClickAt(target.PointX, target.PointY, execMode)
 			if mouse.EscapePressed() {
 				mouse.WaitUntilEscapeReleased()
 				return

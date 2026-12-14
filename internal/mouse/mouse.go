@@ -9,16 +9,26 @@ import (
 	"mouse/internal/model"
 )
 
+// ExecMode controls how auto-clicks move the real cursor.
+type ExecMode int
+
+const (
+	// ExecIdle 挂机模式：尽量不移动光标（消息点击；失败则闪点后立刻回来）。
+	ExecIdle ExecMode = iota
+	// ExecTest 测试模式：鼠标移到目标点并留下，方便确认点位。
+	ExecTest
+)
+
 var (
-	user32                       = syscall.NewLazyDLL("user32.dll")
-	procSetCursorPos             = user32.NewProc("SetCursorPos")
-	procMouseEvent               = user32.NewProc("mouse_event")
-	procGetAsyncKey              = user32.NewProc("GetAsyncKeyState")
-	procGetCursorPos             = user32.NewProc("GetCursorPos")
-	procWindowFromPoint          = user32.NewProc("WindowFromPoint")
-	procChildWindowFromPointEx   = user32.NewProc("ChildWindowFromPointEx")
-	procScreenToClient           = user32.NewProc("ScreenToClient")
-	procSendMessageW = user32.NewProc("SendMessageW")
+	user32                     = syscall.NewLazyDLL("user32.dll")
+	procSetCursorPos           = user32.NewProc("SetCursorPos")
+	procMouseEvent             = user32.NewProc("mouse_event")
+	procGetAsyncKey            = user32.NewProc("GetAsyncKeyState")
+	procGetCursorPos           = user32.NewProc("GetCursorPos")
+	procWindowFromPoint        = user32.NewProc("WindowFromPoint")
+	procChildWindowFromPointEx = user32.NewProc("ChildWindowFromPointEx")
+	procScreenToClient         = user32.NewProc("ScreenToClient")
+	procSendMessageW           = user32.NewProc("SendMessageW")
 )
 
 const (
@@ -88,7 +98,6 @@ func windowAt(x, y int) uintptr {
 	return hwnd
 }
 
-// clickViaMessage posts a click to the window under (x,y) without moving the cursor.
 func clickViaMessage(x, y int) bool {
 	hwnd := windowAt(x, y)
 	if hwnd == 0 {
@@ -105,9 +114,7 @@ func clickViaMessage(x, y int) bool {
 	return true
 }
 
-// clickPhysicalFast is the fallback when message click is unavailable:
-// move → click with no delay → restore immediately.
-func clickPhysicalFast(x, y int) {
+func clickPhysicalRestore(x, y int) {
 	ox, oy := GetCursorPos()
 	SetCursorPos(x, y)
 	procMouseEvent.Call(MouseEventLeftDown, 0, 0, 0, 0)
@@ -115,13 +122,24 @@ func clickPhysicalFast(x, y int) {
 	SetCursorPos(ox, oy)
 }
 
-// ClickAt clicks (x,y) without leaving the cursor there.
-// Prefers a message-based click (no cursor move). Falls back to an ultra-fast move/click/restore.
-func ClickAt(x, y int) {
+func clickPhysicalStay(x, y int) {
+	SetCursorPos(x, y)
+	procMouseEvent.Call(MouseEventLeftDown, 0, 0, 0, 0)
+	time.Sleep(15 * time.Millisecond)
+	procMouseEvent.Call(MouseEventLeftUp, 0, 0, 0, 0)
+}
+
+// ClickAt clicks (x,y) according to ExecMode.
+func ClickAt(x, y int, mode ExecMode) {
+	if mode == ExecTest {
+		clickPhysicalStay(x, y)
+		return
+	}
+	// 挂机模式
 	if clickViaMessage(x, y) {
 		return
 	}
-	clickPhysicalFast(x, y)
+	clickPhysicalRestore(x, y)
 }
 
 func RandomPoint(r model.Region) (int, int) {
@@ -136,12 +154,11 @@ func RandomPoint(r model.Region) (int, int) {
 	return r.X + rand.Intn(w), r.Y + rand.Intn(h)
 }
 
-func ClickInRegion(r model.Region) {
+func ClickInRegion(r model.Region, mode ExecMode) {
 	x, y := RandomPoint(r)
-	ClickAt(x, y)
+	ClickAt(x, y, mode)
 }
 
-// WaitUntilEscapeReleased avoids treating the same Esc keypress as an immediate re-trigger.
 func WaitUntilEscapeReleased() {
 	for EscapePressed() {
 		time.Sleep(30 * time.Millisecond)

@@ -22,14 +22,15 @@ import (
 )
 
 type app struct {
-	store   *store.File
-	runner  *session.Runner
-	hud     *hud.Bar
-	items   []model.Template
-	mainWin *walk.MainWindow
-	list    *walk.ListBox
-	status  *walk.Label
-	btnRun  *walk.PushButton
+	store       *store.File
+	runner      *session.Runner
+	hud         *hud.Bar
+	items       []model.Template
+	mainWin     *walk.MainWindow
+	list        *walk.ListBox
+	status      *walk.Label
+	btnRunIdle  *walk.PushButton
+	btnRunTest  *walk.PushButton
 }
 
 func main() {
@@ -63,7 +64,7 @@ func main() {
 		Size:     Size{Width: 480, Height: 360},
 		Layout:   VBox{},
 		Children: []Widget{
-			Label{Text: "模板列表（先选中，再点「执行」）"},
+			Label{Text: "模板列表（先选中，再选执行方式）"},
 			ListBox{
 				AssignTo: &a.list,
 				Model:    modelNames,
@@ -78,13 +79,14 @@ func main() {
 					PushButton{Text: "编辑", OnClicked: a.onEdit},
 					PushButton{Text: "删除", OnClicked: a.onDelete},
 					HSpacer{},
-					PushButton{AssignTo: &a.btnRun, Text: "执行", OnClicked: a.onRun},
+					PushButton{AssignTo: &a.btnRunIdle, Text: "挂机执行", OnClicked: func() { a.onRun(mouse.ExecIdle) }},
+					PushButton{AssignTo: &a.btnRunTest, Text: "测试执行", OnClicked: func() { a.onRun(mouse.ExecTest) }},
 					PushButton{Text: "停止", OnClicked: a.onStop},
 					PushButton{Text: "显示倒计时", OnClicked: a.onShowHUD},
 				},
 			},
 			Label{AssignTo: &a.status, Text: "状态: 未选中模板"},
-			Label{Text: "运行中按 Esc 停止 · 「显示倒计时」可重新打开右上角倒数框 · 数据: " + st.Path()},
+			Label{Text: "挂机=尽量不挪鼠标 · 测试=鼠标移过去留在那儿 · Esc 停止 · 数据: " + st.Path()},
 		},
 	}.Create()); err != nil {
 		panic(err)
@@ -166,7 +168,7 @@ func (a *app) selected() (model.Template, int, bool) {
 
 func (a *app) statusText() string {
 	if a.runner.Running() {
-		return "状态: 运行中（Esc 停止）"
+		return "状态: 运行中（Esc / 停止）"
 	}
 	if t, _, ok := a.selected(); ok {
 		return fmt.Sprintf("状态: 已选中「%s」（%d 个点击点）", t.Name, len(t.Targets))
@@ -328,7 +330,16 @@ func (a *app) onDelete() {
 	a.reloadList("")
 }
 
-func (a *app) onRun() {
+func (a *app) setRunButtonsEnabled(enabled bool) {
+	if a.btnRunIdle != nil {
+		a.btnRunIdle.SetEnabled(enabled)
+	}
+	if a.btnRunTest != nil {
+		a.btnRunTest.SetEnabled(enabled)
+	}
+}
+
+func (a *app) onRun(mode mouse.ExecMode) {
 	if a.runner.Running() {
 		walk.MsgBox(a.mainWin, "提示", "已在运行中", walk.MsgBoxIconInformation)
 		return
@@ -346,22 +357,27 @@ func (a *app) onRun() {
 		walk.MsgBox(a.mainWin, "错误", "无法创建倒计时条: "+err.Error(), walk.MsgBoxIconError)
 		return
 	}
+	modeName := "挂机"
+	if mode == mouse.ExecTest {
+		modeName = "测试"
+	}
 	a.hud.Show()
-	a.btnRun.SetEnabled(false)
+	a.hud.SetText(modeName + "模式")
+	a.setRunButtonsEnabled(false)
 	a.refreshStatus()
 
-	started := a.runner.Start(t, func(remaining int, desc string) {
-		a.hud.SetRemaining(remaining, desc)
+	started := a.runner.Start(t, mode, func(remaining int, desc string) {
+		a.hud.SetRemaining(remaining, modeName+" · "+desc)
 	}, func() {
 		a.mainWin.Synchronize(func() {
 			a.hud.Hide()
-			a.btnRun.SetEnabled(true)
+			a.setRunButtonsEnabled(true)
 			a.refreshStatus()
 		})
 	})
 	if !started {
 		a.hud.Hide()
-		a.btnRun.SetEnabled(true)
+		a.setRunButtonsEnabled(true)
 	}
 }
 
