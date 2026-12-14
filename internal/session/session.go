@@ -11,12 +11,15 @@ import (
 
 // Runner drives one Click Session for a Template.
 type Runner struct {
-	mu      sync.Mutex
-	running bool
-	stopCh  chan struct{}
+	mu       sync.Mutex
+	running  bool
+	stopCh   chan struct{}
+	execMode mouse.ExecMode
 }
 
-func New() *Runner { return &Runner{} }
+func New() *Runner {
+	return &Runner{execMode: mouse.ExecTest}
+}
 
 func (r *Runner) Running() bool {
 	r.mu.Lock()
@@ -24,8 +27,20 @@ func (r *Runner) Running() bool {
 	return r.running
 }
 
+func (r *Runner) Mode() mouse.ExecMode {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.execMode
+}
+
+// SetMode switches 挂机/测试 while a session is running (or before start).
+func (r *Runner) SetMode(mode mouse.ExecMode) {
+	r.mu.Lock()
+	r.execMode = mode
+	r.mu.Unlock()
+}
+
 // Start runs the session in a new goroutine.
-// execMode is 挂机(ExecIdle) or 测试(ExecTest).
 func (r *Runner) Start(t model.Template, execMode mouse.ExecMode, onTick func(remaining int, desc string), onDone func()) bool {
 	r.mu.Lock()
 	if r.running {
@@ -33,6 +48,7 @@ func (r *Runner) Start(t model.Template, execMode mouse.ExecMode, onTick func(re
 		return false
 	}
 	r.running = true
+	r.execMode = execMode
 	r.stopCh = make(chan struct{})
 	stopCh := r.stopCh
 	r.mu.Unlock()
@@ -55,15 +71,15 @@ func (r *Runner) Start(t model.Template, execMode mouse.ExecMode, onTick func(re
 		}
 
 		if t.Mode == model.ModeRecorded {
-			r.runRecorded(t, execMode, stopCh, onTick)
+			r.runRecorded(t, stopCh, onTick)
 			return
 		}
-		r.runManual(t, execMode, stopCh, onTick)
+		r.runManual(t, stopCh, onTick)
 	}()
 	return true
 }
 
-func (r *Runner) runManual(t model.Template, execMode mouse.ExecMode, stopCh <-chan struct{}, onTick func(int, string)) {
+func (r *Runner) runManual(t model.Template, stopCh <-chan struct{}, onTick func(int, string)) {
 	idx := 0
 	for {
 		target := t.Targets[idx%len(t.Targets)]
@@ -87,7 +103,7 @@ func (r *Runner) runManual(t model.Template, execMode mouse.ExecMode, stopCh <-c
 				return
 			}
 		}
-		mouse.ClickInRegion(target.Region, execMode)
+		mouse.ClickInRegion(target.Region, r.Mode())
 		idx++
 		if mouse.EscapePressed() {
 			mouse.WaitUntilEscapeReleased()
@@ -96,7 +112,7 @@ func (r *Runner) runManual(t model.Template, execMode mouse.ExecMode, stopCh <-c
 	}
 }
 
-func (r *Runner) runRecorded(t model.Template, execMode mouse.ExecMode, stopCh <-chan struct{}, onTick func(int, string)) {
+func (r *Runner) runRecorded(t model.Template, stopCh <-chan struct{}, onTick func(int, string)) {
 	for {
 		for i, target := range t.Targets {
 			desc := target.Description
@@ -131,7 +147,7 @@ func (r *Runner) runRecorded(t model.Template, execMode mouse.ExecMode, stopCh <
 					return
 				}
 			}
-			mouse.ClickAt(target.PointX, target.PointY, execMode)
+			mouse.ClickAt(target.PointX, target.PointY, r.Mode())
 			if mouse.EscapePressed() {
 				mouse.WaitUntilEscapeReleased()
 				return
