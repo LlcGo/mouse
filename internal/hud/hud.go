@@ -20,9 +20,15 @@ func New() *Bar { return &Bar{} }
 func (b *Bar) Ensure() error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.win != nil {
+	return b.ensureLocked()
+}
+
+func (b *Bar) ensureLocked() error {
+	if b.win != nil && b.win.Handle() != 0 {
 		return nil
 	}
+	b.win = nil
+	b.label = nil
 
 	mw, err := walk.NewMainWindow()
 	if err != nil {
@@ -53,7 +59,23 @@ func (b *Bar) Ensure() error {
 	lbl.SetTextAlignment(walk.AlignCenter)
 	lbl.SetText("—")
 
-	hwnd := mw.Handle()
+	// Closing the X only hides — so 「显示倒计时」 can bring it back.
+	mw.Closing().Attach(func(canceled *bool, _ walk.CloseReason) {
+		*canceled = true
+		mw.Hide()
+	})
+
+	b.win = mw
+	b.label = lbl
+	b.placeTopRightLocked()
+	return nil
+}
+
+func (b *Bar) placeTopRightLocked() {
+	if b.win == nil || b.win.Handle() == 0 {
+		return
+	}
+	hwnd := b.win.Handle()
 	style := win.GetWindowLong(hwnd, win.GWL_EXSTYLE)
 	style |= win.WS_EX_TOPMOST | win.WS_EX_TOOLWINDOW
 	style &^= win.WS_EX_APPWINDOW
@@ -65,20 +87,43 @@ func (b *Bar) Ensure() error {
 		x = 0
 	}
 	win.SetWindowPos(hwnd, win.HWND_TOPMOST, int32(x), 10, 220, 56, win.SWP_SHOWWINDOW)
-
-	b.win = mw
-	b.label = lbl
-	return nil
 }
 
 func (b *Bar) Show() {
+	_ = b.Ensure()
 	b.sync(func() {
-		if b.win == nil {
+		if b.win == nil || b.win.Handle() == 0 {
 			return
 		}
+		b.placeTopRightLocked()
 		b.win.Show()
 		hwnd := b.win.Handle()
 		win.SetWindowPos(hwnd, win.HWND_TOPMOST, 0, 0, 0, 0, win.SWP_NOMOVE|win.SWP_NOSIZE|win.SWP_SHOWWINDOW)
+	})
+}
+
+// ShowAgain recreates the bar if needed and brings it back to the top-right corner.
+func (b *Bar) ShowAgain(idleText string) error {
+	if err := b.Ensure(); err != nil {
+		return err
+	}
+	if idleText == "" {
+		idleText = "倒计时"
+	}
+	b.SetText(idleText)
+	b.Show()
+	return nil
+}
+
+func (b *Bar) SetText(text string) {
+	b.sync(func() {
+		if b.label != nil {
+			_ = b.label.SetText(text)
+		}
+		if b.win != nil && b.win.Handle() != 0 {
+			hwnd := b.win.Handle()
+			win.SetWindowPos(hwnd, win.HWND_TOPMOST, 0, 0, 0, 0, win.SWP_NOMOVE|win.SWP_NOSIZE|win.SWP_SHOWWINDOW)
+		}
 	})
 }
 
@@ -87,20 +132,12 @@ func (b *Bar) SetRemaining(sec int, desc string) {
 	if desc != "" {
 		text = fmt.Sprintf("%d 秒 · %s", sec, desc)
 	}
-	b.sync(func() {
-		if b.label != nil {
-			_ = b.label.SetText(text)
-		}
-		if b.win != nil {
-			hwnd := b.win.Handle()
-			win.SetWindowPos(hwnd, win.HWND_TOPMOST, 0, 0, 0, 0, win.SWP_NOMOVE|win.SWP_NOSIZE|win.SWP_SHOWWINDOW)
-		}
-	})
+	b.SetText(text)
 }
 
 func (b *Bar) Hide() {
 	b.sync(func() {
-		if b.win != nil {
+		if b.win != nil && b.win.Handle() != 0 {
 			b.win.Hide()
 		}
 	})
@@ -110,7 +147,7 @@ func (b *Bar) sync(fn func()) {
 	b.mu.Lock()
 	w := b.win
 	b.mu.Unlock()
-	if w != nil {
+	if w != nil && w.Handle() != 0 {
 		w.Synchronize(fn)
 		return
 	}

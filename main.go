@@ -80,10 +80,11 @@ func main() {
 					HSpacer{},
 					PushButton{AssignTo: &a.btnRun, Text: "执行", OnClicked: a.onRun},
 					PushButton{Text: "停止", OnClicked: a.onStop},
+					PushButton{Text: "显示倒计时", OnClicked: a.onShowHUD},
 				},
 			},
 			Label{AssignTo: &a.status, Text: "状态: 未选中模板"},
-			Label{Text: "运行中按 Esc 停止 · 新建可选「自动识别」录制 · 数据: " + st.Path()},
+			Label{Text: "运行中按 Esc 停止 · 「显示倒计时」可重新打开右上角倒数框 · 数据: " + st.Path()},
 		},
 	}.Create()); err != nil {
 		panic(err)
@@ -366,6 +367,16 @@ func (a *app) onRun() {
 
 func (a *app) onStop() {
 	a.runner.Stop()
+}
+
+func (a *app) onShowHUD() {
+	text := "倒计时"
+	if a.runner.Running() {
+		text = "运行中…"
+	}
+	if err := a.hud.ShowAgain(text); err != nil {
+		walk.MsgBox(a.mainWin, "错误", "无法显示倒计时框: "+err.Error(), walk.MsgBoxIconError)
+	}
 }
 
 // collectTargets: for each point → Region Picker → interval seconds → description.
