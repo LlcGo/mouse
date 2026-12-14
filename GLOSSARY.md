@@ -21,7 +21,7 @@ _Avoid_: profile, preset, 方案
 _Avoid_: 宏录制（口语可说录制）, learn mode
 
 **Click Session**:
-当前正在执行的自动点击过程；由当前选用的 Template 驱动，按 Esc 结束；结束后程序窗口仍保持打开。
+当前正在执行的自动点击过程；由当前选用的 Template 驱动，按 Esc 结束；结束后程序窗口仍保持打开。每次自动点击后立即把光标移回点击前的位置，尽量不打断用户正在做的事。
 _Avoid_: run, job, task
 
 **Countdown HUD**:

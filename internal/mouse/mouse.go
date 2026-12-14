@@ -44,13 +44,16 @@ func GetCursorPos() (int, int) {
 
 func LeftClick() {
 	procMouseEvent.Call(MouseEventLeftDown, 0, 0, 0, 0)
-	time.Sleep(20 * time.Millisecond)
+	time.Sleep(8 * time.Millisecond)
 	procMouseEvent.Call(MouseEventLeftUp, 0, 0, 0, 0)
 }
 
+// ClickAt moves to (x,y), clicks, then restores the cursor so the user barely notices.
 func ClickAt(x, y int) {
+	ox, oy := GetCursorPos()
 	SetCursorPos(x, y)
 	LeftClick()
+	SetCursorPos(ox, oy)
 }
 
 func keyDown(vk int) bool {
