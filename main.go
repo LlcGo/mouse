@@ -1,9 +1,11 @@
 package main
 
-//go:generate go run github.com/akavel/rsrc@v0.10.2 -manifest app.manifest -o rsrc.syso
+//go:generate go run github.com/akavel/rsrc@v0.10.2 -manifest app.manifest -ico app.ico -o rsrc.syso
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"time"
@@ -51,9 +53,12 @@ func main() {
 
 	modelNames := a.listStrings()
 
+	appIcon := loadAppIcon()
+
 	if err := (MainWindow{
 		AssignTo: &a.mainWin,
 		Title:    "鼠标区域点击器",
+		Icon:     appIcon,
 		MinSize:  Size{Width: 420, Height: 320},
 		Size:     Size{Width: 480, Height: 360},
 		Layout:   VBox{},
@@ -86,6 +91,24 @@ func main() {
 
 	a.refreshStatus()
 	a.mainWin.Run()
+}
+
+func loadAppIcon() *walk.Icon {
+	// Prefer icon embedded in the executable (via rsrc.syso).
+	if ico, err := walk.NewIconFromResourceId(2); err == nil {
+		return ico
+	}
+	// Fallback: app.ico beside the executable / working directory.
+	candidates := []string{"app.ico"}
+	if exe, err := os.Executable(); err == nil {
+		candidates = append([]string{filepath.Join(filepath.Dir(exe), "app.ico")}, candidates...)
+	}
+	for _, p := range candidates {
+		if ico, err := walk.NewIconFromFile(p); err == nil {
+			return ico
+		}
+	}
+	return nil
 }
 
 func (a *app) listStrings() []string {
