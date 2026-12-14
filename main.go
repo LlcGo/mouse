@@ -22,15 +22,16 @@ import (
 )
 
 type app struct {
-	store       *store.File
-	runner      *session.Runner
-	hud         *hud.Bar
-	items       []model.Template
-	mainWin     *walk.MainWindow
-	list        *walk.ListBox
-	status      *walk.Label
-	btnRunIdle  *walk.PushButton
-	btnRunTest  *walk.PushButton
+	store      *store.File
+	runner     *session.Runner
+	hud        *hud.Bar
+	items      []model.Template
+	mainWin    *walk.MainWindow
+	list       *walk.ListBox
+	status     *walk.Label
+	btnRunIdle *walk.PushButton
+	btnRunTest *walk.PushButton
+	runMode    mouse.ExecMode // meaningful while runner is active
 }
 
 func main() {
@@ -64,7 +65,7 @@ func main() {
 		Size:     Size{Width: 480, Height: 360},
 		Layout:   VBox{},
 		Children: []Widget{
-			Label{Text: "模板列表（先选中，再选执行方式）"},
+			Label{Text: "模板列表（默认测试模式；要点「挂机模式」才会挂机）"},
 			ListBox{
 				AssignTo: &a.list,
 				Model:    modelNames,
@@ -79,14 +80,14 @@ func main() {
 					PushButton{Text: "编辑", OnClicked: a.onEdit},
 					PushButton{Text: "删除", OnClicked: a.onDelete},
 					HSpacer{},
-					PushButton{AssignTo: &a.btnRunIdle, Text: "挂机执行", OnClicked: func() { a.onRun(mouse.ExecIdle) }},
-					PushButton{AssignTo: &a.btnRunTest, Text: "测试执行", OnClicked: func() { a.onRun(mouse.ExecTest) }},
+					PushButton{AssignTo: &a.btnRunTest, Text: "测试模式", OnClicked: func() { a.onRun(mouse.ExecTest) }},
+					PushButton{AssignTo: &a.btnRunIdle, Text: "挂机模式", OnClicked: func() { a.onRun(mouse.ExecIdle) }},
 					PushButton{Text: "停止", OnClicked: a.onStop},
 					PushButton{Text: "显示倒计时", OnClicked: a.onShowHUD},
 				},
 			},
-			Label{AssignTo: &a.status, Text: "状态: 未选中模板"},
-			Label{Text: "挂机=尽量不挪鼠标 · 测试=鼠标移过去留在那儿 · Esc 停止 · 数据: " + st.Path()},
+			Label{AssignTo: &a.status, Text: "状态: 测试模式（待命）"},
+			Label{Text: "测试=鼠标移过去核对点位 · 挂机=尽量不挪鼠标 · 关掉倒数后需点「显示倒计时」 · 数据: " + st.Path()},
 		},
 	}.Create()); err != nil {
 		panic(err)
@@ -168,12 +169,15 @@ func (a *app) selected() (model.Template, int, bool) {
 
 func (a *app) statusText() string {
 	if a.runner.Running() {
-		return "状态: 运行中（Esc / 停止）"
+		if a.runMode == mouse.ExecIdle {
+			return "状态: 挂机模式运行中（Esc / 停止）"
+		}
+		return "状态: 测试模式运行中（Esc / 停止）"
 	}
 	if t, _, ok := a.selected(); ok {
-		return fmt.Sprintf("状态: 已选中「%s」（%d 个点击点）", t.Name, len(t.Targets))
+		return fmt.Sprintf("状态: 测试模式（待命）· 已选中「%s」（%d 点）", t.Name, len(t.Targets))
 	}
-	return "状态: 未选中模板"
+	return "状态: 测试模式（待命）· 未选中模板"
 }
 
 func (a *app) refreshStatus() {
@@ -361,8 +365,9 @@ func (a *app) onRun(mode mouse.ExecMode) {
 	if mode == mouse.ExecTest {
 		modeName = "测试"
 	}
-	a.hud.Show()
-	a.hud.SetText(modeName + "模式")
+	a.runMode = mode
+	// Fresh run: show countdown; if user later hits X it stays closed until 「显示倒计时」.
+	_ = a.hud.ShowAgain(modeName + "模式")
 	a.setRunButtonsEnabled(false)
 	a.refreshStatus()
 
@@ -378,6 +383,7 @@ func (a *app) onRun(mode mouse.ExecMode) {
 	if !started {
 		a.hud.Hide()
 		a.setRunButtonsEnabled(true)
+		a.refreshStatus()
 	}
 }
 

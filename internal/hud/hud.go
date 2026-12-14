@@ -10,9 +10,10 @@ import (
 
 // Bar is a tiny always-on-top countdown strip in the top-right corner.
 type Bar struct {
-	mu    sync.Mutex
-	win   *walk.MainWindow
-	label *walk.Label
+	mu        sync.Mutex
+	win       *walk.MainWindow
+	label     *walk.Label
+	dismissed bool // user closed with X; stay hidden until ShowAgain
 }
 
 func New() *Bar { return &Bar{} }
@@ -59,15 +60,19 @@ func (b *Bar) ensureLocked() error {
 	lbl.SetTextAlignment(walk.AlignCenter)
 	lbl.SetText("—")
 
-	// Closing the X only hides — so 「显示倒计时」 can bring it back.
+	// X = dismiss until user clicks 「显示倒计时」.
 	mw.Closing().Attach(func(canceled *bool, _ walk.CloseReason) {
 		*canceled = true
+		b.mu.Lock()
+		b.dismissed = true
+		b.mu.Unlock()
 		mw.Hide()
 	})
 
 	b.win = mw
 	b.label = lbl
 	b.placeTopRightLocked()
+	mw.Hide() // created hidden; Show/ShowAgain will reveal
 	return nil
 }
 
@@ -86,11 +91,14 @@ func (b *Bar) placeTopRightLocked() {
 	if x < 0 {
 		x = 0
 	}
-	win.SetWindowPos(hwnd, win.HWND_TOPMOST, int32(x), 10, 220, 56, win.SWP_SHOWWINDOW)
+	win.SetWindowPos(hwnd, win.HWND_TOPMOST, int32(x), 10, 220, 56, win.SWP_NOACTIVATE)
 }
 
 func (b *Bar) Show() {
 	_ = b.Ensure()
+	b.mu.Lock()
+	b.dismissed = false
+	b.mu.Unlock()
 	b.sync(func() {
 		if b.win == nil || b.win.Handle() == 0 {
 			return
@@ -98,11 +106,11 @@ func (b *Bar) Show() {
 		b.placeTopRightLocked()
 		b.win.Show()
 		hwnd := b.win.Handle()
-		win.SetWindowPos(hwnd, win.HWND_TOPMOST, 0, 0, 0, 0, win.SWP_NOMOVE|win.SWP_NOSIZE|win.SWP_SHOWWINDOW)
+		win.SetWindowPos(hwnd, win.HWND_TOPMOST, 0, 0, 0, 0, win.SWP_NOMOVE|win.SWP_NOSIZE|win.SWP_SHOWWINDOW|win.SWP_NOACTIVATE)
 	})
 }
 
-// ShowAgain recreates the bar if needed and brings it back to the top-right corner.
+// ShowAgain clears dismiss and brings the bar back (only way after user hits X).
 func (b *Bar) ShowAgain(idleText string) error {
 	if err := b.Ensure(); err != nil {
 		return err
@@ -110,20 +118,36 @@ func (b *Bar) ShowAgain(idleText string) error {
 	if idleText == "" {
 		idleText = "倒计时"
 	}
-	b.SetText(idleText)
+	b.mu.Lock()
+	b.dismissed = false
+	b.mu.Unlock()
+	b.applyText(idleText, true)
 	b.Show()
 	return nil
 }
 
 func (b *Bar) SetText(text string) {
+	// Update label text, but do not force-show if user dismissed the bar.
+	b.applyText(text, false)
+}
+
+func (b *Bar) applyText(text string, forceShow bool) {
 	b.sync(func() {
 		if b.label != nil {
 			_ = b.label.SetText(text)
 		}
-		if b.win != nil && b.win.Handle() != 0 {
-			hwnd := b.win.Handle()
-			win.SetWindowPos(hwnd, win.HWND_TOPMOST, 0, 0, 0, 0, win.SWP_NOMOVE|win.SWP_NOSIZE|win.SWP_SHOWWINDOW)
+		if b.win == nil || b.win.Handle() == 0 {
+			return
 		}
+		b.mu.Lock()
+		dismissed := b.dismissed
+		b.mu.Unlock()
+		if dismissed && !forceShow {
+			return
+		}
+		hwnd := b.win.Handle()
+		win.SetWindowPos(hwnd, win.HWND_TOPMOST, 0, 0, 0, 0, win.SWP_NOMOVE|win.SWP_NOSIZE|win.SWP_SHOWWINDOW)
+		b.win.Show()
 	})
 }
 
