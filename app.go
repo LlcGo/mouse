@@ -510,9 +510,6 @@ func (a *App) start(mode mouse.ExecMode) error {
 	if !t.Valid() {
 		return fmt.Errorf("模板「%s」无效，请编辑或重建", t.Name)
 	}
-	if err := a.hud.Ensure(); err != nil {
-		return fmt.Errorf("倒计时窗口创建失败: %v", err)
-	}
 	a.mu.Lock()
 	a.runMode = mode
 	a.mu.Unlock()
@@ -520,7 +517,7 @@ func (a *App) start(mode mouse.ExecMode) error {
 	if mode == mouse.ExecIdle {
 		name = "挂机"
 	}
-	_ = a.hud.ShowAgain(name + "模式")
+	hudErr := a.hud.ShowAgain(name + "模式")
 	started := a.runner.Start(t, mode, func(remaining int, desc string) {
 		cur := "测试"
 		if a.runner.Mode() == mouse.ExecIdle {
@@ -542,6 +539,9 @@ func (a *App) start(mode mouse.ExecMode) error {
 		return fmt.Errorf("无法启动（可能已在运行）")
 	}
 	a.emitAll()
+	if hudErr != nil {
+		return fmt.Errorf("已开始%s，但倒计时窗口失败: %v", name, hudErr)
+	}
 	return nil
 }
 

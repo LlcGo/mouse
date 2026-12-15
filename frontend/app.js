@@ -123,6 +123,8 @@ async function refresh() {
 }
 
 async function modeOrRun(mode) {
+  const label = mode === "idle" ? "挂机" : "测试";
+  toast(`正在启动${label}模式…`);
   try {
     if (!window.go || !window.go.main || !window.go.main.App) {
       toast("界面绑定未就绪，请重启程序");
@@ -139,9 +141,14 @@ async function modeOrRun(mode) {
     }
     await App().ModeOrRun(mode);
     await refresh();
-    toast(mode === "idle" ? "已开始挂机模式" : "已开始测试模式");
+    if (status.running) {
+      toast(`已开始${label}模式`);
+    } else {
+      toast(`${label}模式未进入运行，请再点一次或查看状态栏`);
+    }
   } catch (err) {
     toast(errText(err));
+    try { await refresh(); } catch (_) {}
   }
 }
 
