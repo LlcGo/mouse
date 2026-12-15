@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mouse Clicker</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark"></div>
+        <div>
+          <div class="brand-name">Mouse</div>
+          <div class="brand-sub">Clicker</div>
+        </div>
+      </div>
+      <nav class="nav">
+        <button class="nav-item active" data-view="home">
+          <span class="nav-ico">▣</span> 模板
+        </button>
+        <button class="nav-item" data-view="create">
+          <span class="nav-ico">＋</span> 新建
+        </button>
+      </nav>
+      <div class="sidebar-foot">
+        <div class="pill" id="run-pill">待命</div>
+        <div class="path" id="data-path">—</div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div>
+          <h1 id="view-title">模板</h1>
+          <p class="muted" id="status-text">测试模式（待命）</p>
+        </div>
+        <div class="top-actions">
+          <button class="btn ghost" id="btn-hud">显示倒计时</button>
+          <button class="btn danger" id="btn-stop">停止</button>
+        </div>
+      </header>
+
+      <section class="view" id="view-home">
+        <div class="mode-bar">
+          <button class="btn mode" id="btn-test">测试模式</button>
+          <button class="btn mode primary" id="btn-idle">挂机模式</button>
+        </div>
+        <div class="cards" id="template-list"></div>
+        <div class="empty" id="empty-state" hidden>
+          <h2>还没有模板</h2>
+          <p>先新建一个手动框选或自动识别模板</p>
+          <button class="btn primary" id="btn-goto-create">去新建</button>
+        </div>
+      </section>
+
+      <section class="view" id="view-create" hidden>
+        <div class="create-grid">
+          <button class="choice-card" id="choice-manual">
+            <div class="choice-title">手动框选</div>
+            <div class="choice-desc">选择点击次数，逐个框选区域、设间隔与描述</div>
+          </button>
+          <button class="choice-card" id="choice-record">
+            <div class="choice-title">自动识别</div>
+            <div class="choice-desc">录制真实鼠标点击与时间，空格结束保存</div>
+          </button>
+        </div>
+
+        <div class="panel" id="panel-manual" hidden>
+          <h2>手动框选</h2>
+          <label>名称<input id="manual-name" value="新模板" /></label>
+          <label>点击次数<input id="manual-count" type="number" min="1" max="20" value="1" /></label>
+          <div class="row">
+            <button class="btn primary" id="manual-start">开始框选</button>
+            <button class="btn ghost" id="manual-cancel">返回</button>
+          </div>
+          <pre class="log" id="manual-log"></pre>
+        </div>
+
+        <div class="panel" id="panel-record" hidden>
+          <h2>自动识别录制</h2>
+          <label>名称<input id="record-name" value="录制模板" /></label>
+          <div class="row">
+            <button class="btn primary" id="record-start">开始录制</button>
+            <button class="btn" id="record-stop">空格/保存</button>
+            <button class="btn ghost" id="record-cancel">取消</button>
+          </div>
+          <div class="record-status" id="record-status">未开始</div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+  <script src="/app.js"></script>
+</body>
+</html>

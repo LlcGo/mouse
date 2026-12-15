@@ -22,7 +22,7 @@ $w = New-Object -ComObject WScript.Shell
 $s = $w.CreateShortcut($lnkPath)
 $s.TargetPath = $exe
 $s.WorkingDirectory = $root
-$s.Description = "鼠标区域点击器 — 模板定时点击 / 自动识别录制"
+$s.Description = "Mouse Clicker — Clash Verge 风格界面 / 模板点击 / 自动识别"
 if (Test-Path $ico) {
     $s.IconLocation = "$ico,0"
 } else {
