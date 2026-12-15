@@ -12,7 +12,14 @@ function toast(msg) {
   el.textContent = msg;
   el.hidden = false;
   clearTimeout(toast._t);
-  toast._t = setTimeout(() => { el.hidden = true; }, 2800);
+  toast._t = setTimeout(() => { el.hidden = true; }, 3800);
+}
+
+function errText(err) {
+  if (err == null) return "未知错误";
+  if (typeof err === "string") return err;
+  if (err.message) return err.message;
+  try { return JSON.stringify(err); } catch (_) { return String(err); }
 }
 
 function setView(name) {
@@ -106,16 +113,35 @@ function escapeHtml(s) {
 async function refresh() {
   templates = await App().GetTemplates();
   status = await App().GetStatus();
+  if (!selectedId && templates.length) {
+    selectedId = templates[0].id;
+    await App().SelectTemplate(selectedId);
+    status = await App().GetStatus();
+  }
   renderStatus();
   renderTemplates();
 }
 
 async function modeOrRun(mode) {
   try {
+    if (!window.go || !window.go.main || !window.go.main.App) {
+      toast("界面绑定未就绪，请重启程序");
+      return;
+    }
+    if (!templates.length) {
+      toast("还没有模板，请先到「新建」创建一个");
+      setView("create");
+      return;
+    }
+    if (!selectedId) {
+      selectedId = templates[0].id;
+      await App().SelectTemplate(selectedId);
+    }
     await App().ModeOrRun(mode);
     await refresh();
+    toast(mode === "idle" ? "已开始挂机模式" : "已开始测试模式");
   } catch (err) {
-    toast(String(err));
+    toast(errText(err));
   }
 }
 

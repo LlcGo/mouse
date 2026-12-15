@@ -72,6 +72,9 @@ func (a *App) startup(ctx context.Context) {
 	}
 	a.mu.Lock()
 	a.items = items
+	if a.selected == "" && len(a.items) > 0 {
+		a.selected = a.items[0].ID
+	}
 	a.mu.Unlock()
 	a.emitAll()
 }
@@ -488,17 +491,27 @@ func (a *App) ModeOrRun(mode string) error {
 
 func (a *App) start(mode mouse.ExecMode) error {
 	a.mu.Lock()
-	sel := a.selected
-	a.mu.Unlock()
-	if sel == "" {
-		return fmt.Errorf("请先选中一个模板")
+	if len(a.items) == 0 {
+		a.mu.Unlock()
+		return fmt.Errorf("还没有模板，请先在「新建」里创建一个")
 	}
+	sel := a.selected
+	if sel == "" {
+		sel = a.items[0].ID
+		a.selected = sel
+	}
+	a.mu.Unlock()
+
 	t, ok := a.find(sel)
-	if !ok || !t.Valid() {
-		return fmt.Errorf("模板无效")
+	if !ok {
+		return fmt.Errorf("未找到选中的模板，请先点一下模板卡片")
+	}
+	t.Normalize()
+	if !t.Valid() {
+		return fmt.Errorf("模板「%s」无效，请编辑或重建", t.Name)
 	}
 	if err := a.hud.Ensure(); err != nil {
-		return err
+		return fmt.Errorf("倒计时窗口创建失败: %v", err)
 	}
 	a.mu.Lock()
 	a.runMode = mode
@@ -518,6 +531,7 @@ func (a *App) start(mode mouse.ExecMode) error {
 			runtime.EventsEmit(a.ctx, "tick", map[string]any{
 				"remaining": remaining, "desc": desc, "mode": cur,
 			})
+			runtime.EventsEmit(a.ctx, "status", a.GetStatus())
 		}
 	}, func() {
 		a.hud.Hide()
@@ -525,7 +539,7 @@ func (a *App) start(mode mouse.ExecMode) error {
 	})
 	if !started {
 		a.hud.Hide()
-		return fmt.Errorf("无法启动")
+		return fmt.Errorf("无法启动（可能已在运行）")
 	}
 	a.emitAll()
 	return nil
