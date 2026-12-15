@@ -2,6 +2,7 @@ package main
 
 import (
 	"embed"
+	"io/fs"
 	"log"
 
 	"github.com/wailsapp/wails/v2"
@@ -11,11 +12,16 @@ import (
 )
 
 //go:embed all:frontend
-var assets embed.FS
+var embeddedAssets embed.FS
 
 func main() {
+	assets, err := fs.Sub(embeddedAssets, "frontend")
+	if err != nil {
+		log.Fatal(err)
+	}
+
 	app := NewApp()
-	err := wails.Run(&options.App{
+	err = wails.Run(&options.App{
 		Title:     "Mouse Clicker",
 		Width:     980,
 		Height:    640,
