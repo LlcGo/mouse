@@ -24,6 +24,8 @@ var (
 	procFillRect                   = user32.NewProc("FillRect")
 	procCreateSolidBrush           = gdi32.NewProc("CreateSolidBrush")
 	procDeleteObject               = gdi32.NewProc("DeleteObject")
+	procCreateFontW                = gdi32.NewProc("CreateFontW")
+	procSelectObject               = gdi32.NewProc("SelectObject")
 	procSetBkMode                  = gdi32.NewProc("SetBkMode")
 	procSetTextColor               = gdi32.NewProc("SetTextColor")
 	procDrawTextW                  = user32.NewProc("DrawTextW")
@@ -56,9 +58,16 @@ const (
 	dtCenter       = 0x00000001
 	dtVCenter      = 0x00000004
 	dtWordBreak    = 0x00000010
+	dtNoClip       = 0x00000100
 	transparent    = 1
 	colorWindow    = 5
 	wmUser         = 0x0400
+	fwBold         = 700
+	defaultCharset = 1
+	outTTOnly      = 3
+	clipDefault    = 0
+	clearTypeQual  = 5
+	ffDontCare     = 0
 
 	msgShow = wmUser + 1
 	msgHide = wmUser + 2
@@ -140,8 +149,34 @@ func hudWndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 			text = hudOwner.text
 			hudOwner.mu.Unlock()
 		}
+		h := int(rc.Bottom - rc.Top)
+		// Negative height = character height; fill most of the bar.
+		fontH := -(h * 58 / 100)
+		if fontH > -28 {
+			fontH = -28
+		}
+		if len([]rune(text)) > 12 {
+			fontH = -(h * 42 / 100)
+			if fontH > -22 {
+				fontH = -22
+			}
+		}
+		face := syscall.StringToUTF16Ptr("Segoe UI")
+		font, _, _ := procCreateFontW.Call(
+			uintptr(fontH), 0, 0, 0, fwBold,
+			0, 0, 0, defaultCharset, outTTOnly, clipDefault, clearTypeQual, ffDontCare,
+			uintptr(unsafe.Pointer(face)),
+		)
+		old, _, _ := procSelectObject.Call(hdc, font)
 		ptr := syscall.StringToUTF16Ptr(text)
-		procDrawTextW.Call(hdc, uintptr(unsafe.Pointer(ptr)), uintptr(^uint32(0)), uintptr(unsafe.Pointer(&rc)), dtCenter|dtVCenter|dtWordBreak)
+		procDrawTextW.Call(
+			hdc, uintptr(unsafe.Pointer(ptr)), uintptr(^uint32(0)), uintptr(unsafe.Pointer(&rc)),
+			dtCenter|dtVCenter|dtWordBreak|dtNoClip,
+		)
+		procSelectObject.Call(hdc, old)
+		if font != 0 {
+			procDeleteObject.Call(font)
+		}
 		procEndPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
 		return 0
 	case wmClose:
