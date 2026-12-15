@@ -4,12 +4,10 @@ $root = Split-Path -Parent $PSScriptRoot
 $exe = Join-Path $root "mouse.exe"
 $ico = Join-Path $root "app.ico"
 
-if (-not (Test-Path $exe)) {
-    Write-Host "Building mouse.exe..."
-    Push-Location $root
-    go build -ldflags="-H windowsgui" -o mouse.exe .
-    Pop-Location
-}
+Write-Host "Building mouse.exe (Wails production tags)..."
+Push-Location $root
+& "$PSScriptRoot\build.ps1"
+Pop-Location
 
 if (-not (Test-Path $exe)) {
     throw "mouse.exe not found at $exe"

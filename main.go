@@ -1,5 +1,11 @@
 package main
 
+// Build (required):
+//
+//	go build -tags production -ldflags "-H windowsgui" -o mouse.exe .
+//
+// Or: powershell -File .\scripts\build.ps1
+
 import (
 	"embed"
 	"io/fs"
